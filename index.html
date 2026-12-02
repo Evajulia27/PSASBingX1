@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ujian Online Aman</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #f4f4f9;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        /* Mencegah tampilan saat halaman dicetak / print-to-PDF */
+        @media print {
+            body {
+                display: none !important;
+            }
+        }
+        #start-container {
+            text-align: center;
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            max-width: 420px;
+            width: 90%;
+            box-sizing: border-box;
+        }
+        .logo-school {
+            width: 100px;
+            height: auto;
+            margin-bottom: 15px;
+        }
+        .device-badge {
+            display: inline-block;
+            background: #e9ecef;
+            color: #495057;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+            margin-bottom: 15px;
+        }
+        .checkbox-container {
+            margin: 20px 0;
+            text-align: left;
+            font-size: 14px;
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            background: #fff3cd;
+            padding: 10px;
+            border-radius: 5px;
+            border: 1px solid #ffeeba;
+        }
+        .checkbox-container input {
+            margin-top: 3px;
+            cursor: pointer;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 12px 25px;
+            font-size: 16px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+        button:hover:not(:disabled) {
+            background-color: #0056b3;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        #exam-container {
+            display: none;
+            width: 100%;
+            height: 100%;
+            position: relative;
+        }
+        /* Efek hitam pekat saat pelanggaran terdeteksi agar layar tidak bisa direkam/di-screenshot */
+        .anti-screenshot-blur {
+            filter: blur(25px) brightness(0) !important;
+            pointer-events: none;
+        }
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+        #warning-overlay {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255, 0, 0, 0.95);
+            color: white;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 9999;
+            text-align: center;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        .device-lock-info {
+            margin-top: 15px;
+            padding: 10px 15px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 6px;
+            font-size: 13px;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="start-container">
+        <img src="https://iili.io/CaSW80X.md.png" alt="Logo SMAN 1 Nunukan" class="logo-school">
+        <h2>Ujian Online Resmi</h2>
+        <div id="device-info-badge" class="device-badge">Mendeteksi perangkat...</div>
+        <p><strong>PENTING:</strong> Ujian ini menggunakan sistem keamanan otomatis. Jika Anda keluar dari mode layar penuh, mengambil tangkapan layar, atau membuka aplikasi lain, ujian akan terkunci.</p>
+        
+        <div class="checkbox-container">
+            <input type="checkbox" id="agree-check" onchange="toggleStartButton()">
+            <label for="agree-check">Saya mengerti aturan ujian ini dan siap mematikan seluruh notifikasi demi kelancaran ujian.</label>
+        </div>
+
+        <button id="btn-start" onclick="startExam()" disabled>Mulai Ujian (Layar Penuh)</button>
+    </div>
+
+    <div id="exam-container">
+        <iframe id="exam-iframe" src="https://docs.google.com/forms/d/e/1FAIpQLSeQFjNDMK0GEY6XlAIcnSd8tYdO9O9s-be9oprQ1vhYraxW-g/viewform?usp=sharing&ouid=114836113940807185720&embedded=true" allow="fullscreen"></iframe>
+    </div>
+
+    <div id="warning-overlay">
+        <h1 id="warning-title">PELANGGARAN TERDETEKSI!</h1>
+        <p id="warning-text">Anda terdeteksi meninggalkan halaman ujian.</p>
+        <p id="violation-counter-text">Jumlah Pelanggaran: <span id="cheat-count">0</span>/15</p>
+        <div id="lock-device-details" class="device-lock-info" style="display: none;"></div>
+        <br>
+        <button id="btn-kembali" onclick="kembaliKeUjian()">Kembali ke Ujian</button>
+    </div>
+
+    <script>
+        const maxCheats = 15;
+        const STORAGE_KEY_LOCK = 'ujian_aman_locked_status_v1';
+        const STORAGE_KEY_COUNT = 'ujian_aman_cheat_count_v1';
+        const STORAGE_KEY_DEVICE = 'ujian_aman_device_id_v1';
+
+        const startContainer = document.getElementById('start-container');
+        const examContainer = document.getElementById('exam-container');
+        const examIframe = document.getElementById('exam-iframe');
+        const warningOverlay = document.getElementById('warning-overlay');
+        const warningTitle = document.getElementById('warning-title');
+        const cheatCountElement = document.getElementById('cheat-count');
+        const warningText = document.getElementById('warning-text');
+        const btnKembali = document.getElementById('btn-kembali');
+        const deviceInfoBadge = document.getElementById('device-info-badge');
+        const lockDeviceDetails = document.getElementById('lock-device-details');
+        
+        const agreeCheck = document.getElementById('agree-check');
+        const btnStart = document.getElementById('btn-start');
+
+        // --- PENDETEKSI DEVICE & FINGERPRINT PERANGKAT ---
+        function detectDeviceInfo() {
+            const ua = navigator.userAgent;
+            let os = "OS Tidak Diketahui";
+            let deviceType = "Desktop / Laptop";
+
+            if (/android/i.test(ua)) {
+                os = "Android";
+                deviceType = "HP / Tablet";
+            } else if (/iPad|iPhone|iPod/.test(ua) && !window.MSStream) {
+                os = "iOS (iPhone/iPad)";
+                deviceType = "HP / Tablet";
+            } else if (/Win/i.test(ua)) {
+                os = "Windows";
+            } else if (/Mac/i.test(ua)) {
+                os = "macOS";
+            } else if (/Linux/i.test(ua)) {
+                os = "Linux";
+            }
+
+            let browser = "Browser";
+            if (/Edg/i.test(ua)) browser = "Edge";
+            else if (/Chrome/i.test(ua) && !/Edg/i.test(ua)) browser = "Chrome";
+            else if (/Safari/i.test(ua) && !/Chrome/i.test(ua)) browser = "Safari";
+            else if (/Firefox/i.test(ua)) browser = "Firefox";
+
+            // Buat ID unik sederhana dari spesifikasi layar & perangkat keras
+            const rawFingerprint = [
+                ua,
+                screen.width + "x" + screen.height,
+                screen.colorDepth,
+                navigator.hardwareConcurrency || "unknown",
+                Intl.DateTimeFormat().resolvedOptions().timeZone
+            ].join("|");
+
+            let hash = 0;
+            for (let i = 0; i < rawFingerprint.length; i++) {
+                const char = rawFingerprint.charCodeAt(i);
+                hash = ((hash << 5) - hash) + char;
+                hash = hash & hash;
+            }
+            const fingerprintCode = "DEV-" + Math.abs(hash).toString(16).toUpperCase();
+
+            // Simpan atau ambil Device ID yang persisten di localStorage
+            let savedDeviceId = localStorage.getItem(STORAGE_KEY_DEVICE);
+            if (!savedDeviceId) {
+                savedDeviceId = fingerprintCode;
+                localStorage.setItem(STORAGE_KEY_DEVICE, savedDeviceId);
+            }
+
+            return {
+                label: `${deviceType} (${os} - ${browser})`,
+                deviceId: savedDeviceId,
+                resolution: `${screen.width}x${screen.height}`
+            };
+        }
+
+        const currentDevice = detectDeviceInfo();
+        deviceInfoBadge.innerText = `Perangkat: ${currentDevice.label} | ID: ${currentDevice.deviceId}`;
+
+        // Ambil jumlah pelanggaran tersimpan agar tidak hilang saat di-refresh
+        let cheatCount = parseInt(localStorage.getItem(STORAGE_KEY_COUNT) || '0', 10);
+        cheatCountElement.innerText = cheatCount;
+
+        // Fungsi mengunci ujian secara permanen pada perangkat ini
+        function lockExamPermanently() {
+            localStorage.setItem(STORAGE_KEY_LOCK, 'LOCKED');
+            localStorage.setItem(STORAGE_KEY_COUNT, maxCheats.toString());
+
+            // Hapus src iframe dan elemen soal agar tidak bisa diintip lewat Inspect Element / Network
+            if (examIframe) {
+                examIframe.src = 'about:blank';
+                examIframe.remove();
+            }
+            startContainer.style.display = 'none';
+            examContainer.style.display = 'none';
+
+            warningTitle.innerText = "UJIAN TERKUNCI PERMANEN";
+            warningText.innerHTML = "<strong style='font-size: 20px; line-height: 1.5;'>BATAS MAKSIMUM PELANGGARAN TELAH DICAPAI. PERANGKAT INI TELAH DIBLOKIR DARI AKSES SOAL. SILAKAN MELAPOR KE PENGAWAS UNTUK MENGIKUTI UJIAN SUSULAN!</strong>";
+            
+            lockDeviceDetails.style.display = 'block';
+            lockDeviceDetails.innerHTML = `ID Perangkat Terkunci: <strong>${currentDevice.deviceId}</strong><br>Info Sistem: ${currentDevice.label} (${currentDevice.resolution})`;
+            
+            btnKembali.style.display = 'none';
+            warningOverlay.style.display = 'flex';
+        }
+
+        // Cek langsung saat halaman dimuat (jika sudah terkunci sebelumnya, langsung blokir!)
+        window.addEventListener('DOMContentLoaded', function() {
+            const isLocked = localStorage.getItem(STORAGE_KEY_LOCK) === 'LOCKED';
+            if (isLocked || cheatCount >= maxCheats) {
+                lockExamPermanently();
+            }
+        });
+
+        // Mengaktifkan/nonaktifkan tombol Mulai berdasarkan checkbox
+        function toggleStartButton() {
+            if (localStorage.getItem(STORAGE_KEY_LOCK) === 'LOCKED') {
+                lockExamPermanently();
+                return;
+            }
+            btnStart.disabled = !agreeCheck.checked;
+        }
+
+        function startExam() {
+            // Cek ulang status kunci sebelum memulai
+            if (localStorage.getItem(STORAGE_KEY_LOCK) === 'LOCKED' || cheatCount >= maxCheats) {
+                lockExamPermanently();
+                return;
+            }
+
+            // Aktifkan Fullscreen
+            let elem = document.documentElement;
+            if (elem.requestFullscreen) {
+                elem.requestFullscreen().catch(() => {});
+            } else if (elem.webkitRequestFullscreen) { /* Safari / iOS */
+                elem.webkitRequestFullscreen();
+            } else if (elem.msRequestFullscreen) {
+                elem.msRequestFullscreen();
+            }
+
+            // Sembunyikan halaman awal, tampilkan halaman ujian
+            startContainer.style.display = 'none';
+            examContainer.style.display = 'block';
+            examContainer.classList.remove('anti-screenshot-blur');
+        }
+
+        // 1. Deteksi Ganti Tab / Pindah Aplikasi / Split Screen / Minimize (Visibility API)
+        // Aman saat peserta mengetik atau menyentuh layar di dalam iframe
+        document.addEventListener('visibilitychange', function() {
+            if (document.hidden && examContainer.style.display === 'block') {
+                examContainer.classList.add('anti-screenshot-blur');
+                prosesPelanggaran("Anda terdeteksi keluar dari aplikasi/tab ujian!");
+            }
+        });
+
+        // 2. Deteksi Keluar dari Mode Fullscreen
+        document.addEventListener('fullscreenchange', handleFullscreenChange);
+        document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+
+        function handleFullscreenChange() {
+            if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+                if (examContainer.style.display === 'block') {
+                    examContainer.classList.add('anti-screenshot-blur');
+                    prosesPelanggaran("Anda keluar dari mode Layar Penuh (Fullscreen)!");
+                }
+            }
+        }
+
+        // 3. Perlindungan Anti-Screenshot (Hanya mendeteksi tombol screenshot, TIDAK mengganggu typing biasa)
+        document.addEventListener('keyup', function(e) {
+            if (examContainer.style.display === 'block') {
+                if (e.key === 'PrintScreen' || e.keyCode === 44) {
+                    examContainer.classList.add('anti-screenshot-blur');
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText('').catch(() => {});
+                    }
+                    prosesPelanggaran("Tindakan tangkapan layar (Screenshot) dilarang keras!");
+                }
+            }
+        });
+
+        document.addEventListener('keydown', function(e) {
+            if (examContainer.style.display === 'block') {
+                // Hanya memblokir pintasan screenshot & print, huruf/angka/spasi/backspace tetap bebas diketik
+                const isPrintScreen = (e.key === 'PrintScreen' || e.keyCode === 44);
+                const isWinSnip = (e.metaKey && e.shiftKey && (e.key === 'S' || e.key === 's'));
+                const isMacScreenshot = (e.metaKey && e.shiftKey && ['3', '4', '5'].includes(e.key));
+                const isPrint = ((e.ctrlKey || e.metaKey) && (e.key === 'p' || e.key === 'P'));
+
+                if (isPrintScreen || isWinSnip || isMacScreenshot || isPrint) {
+                    e.preventDefault();
+                    examContainer.classList.add('anti-screenshot-blur');
+                    prosesPelanggaran("Tindakan tangkapan layar (Screenshot) atau cetak halaman dilarang!");
+                }
+            }
+        });
+
+        // Fungsi memproses pelanggaran
+        function prosesPelanggaran(pesan) {
+            // Jika sudah terkunci permanen atau overlay sudah tampil, jangan hitung ganda
+            if (cheatCount >= maxCheats || localStorage.getItem(STORAGE_KEY_LOCK) === 'LOCKED') {
+                lockExamPermanently();
+                return;
+            }
+
+            cheatCount++;
+            localStorage.setItem(STORAGE_KEY_COUNT, cheatCount.toString());
+            cheatCountElement.innerText = cheatCount;
+            warningText.innerText = pesan;
+            
+            // Tampilkan overlay peringatan
+            warningOverlay.style.display = 'flex';
+
+            if (cheatCount >= maxCheats) {
+                lockExamPermanently();
+            }
+        }
+
+        function kembaliKeUjian() {
+            if (localStorage.getItem(STORAGE_KEY_LOCK) === 'LOCKED' || cheatCount >= maxCheats) {
+                lockExamPermanently();
+                return;
+            }
+            warningOverlay.style.display = 'none';
+            examContainer.classList.remove('anti-screenshot-blur');
+            startExam(); // Paksa masuk fullscreen lagi
+        }
+
+        // Mencegah Klik Kanan
+        document.addEventListener('contextmenu', event => event.preventDefault());
+    </script>
+</body>
+</html>
